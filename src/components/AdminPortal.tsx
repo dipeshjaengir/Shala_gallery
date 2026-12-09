@@ -16,11 +16,24 @@ import {
   Loader2,
   KeyRound,
   CheckCircle2,
+  Star,
+  ChevronLeft,
+  ChevronRight,
+  Upload,
 } from 'lucide-react';
-import { apiFetch, setStoredAdminToken } from '../utils/api';
+import { apiFetch, setStoredAdminToken, uploadArtworkImageFile } from '../utils/api';
 
 interface AdminPortalProps {
   onNavigate: (tab: string) => void;
+}
+
+interface GalleryImageItem {
+  localId: string;
+  url: string;
+  publicId?: string | null;
+  isPrimary: boolean;
+  file?: File;
+  isNew?: boolean;
 }
 
 interface MongoArtwork {
@@ -39,6 +52,12 @@ interface MongoArtwork {
   featured: boolean;
   imageSrc: string;
   cloudinaryPublicId?: string | null;
+  images?: Array<{
+    url: string;
+    publicId?: string | null;
+    isPrimary?: boolean;
+    order?: number;
+  }>;
   commissionSubtype?: string | null;
   createdAt?: string;
 }
@@ -114,8 +133,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onNavigate }) => {
     featured: false,
     imageSrc: '',
   });
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [uploadPreview, setUploadPreview] = useState<string | null>(null);
+  const [galleryImages, setGalleryImages] = useState<GalleryImageItem[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Initial load: parse URL parameters and check auth status
   useEffect(() => {
@@ -499,8 +519,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onNavigate }) => {
       featured: false,
       imageSrc: '',
     });
-    setSelectedFile(null);
-    setUploadPreview(null);
+    setGalleryImages([]);
+    setUploadProgress(null);
+    setModalError(null);
     setIsEditingArtwork(true);
     setTimeout(() => {
       if (modalScrollRef.current) modalScrollRef.current.scrollTop = 0;
@@ -523,8 +544,37 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onNavigate }) => {
       featured: art.featured || false,
       imageSrc: art.imageSrc || '',
     });
-    setSelectedFile(null);
-    setUploadPreview(art.imageSrc || null);
+
+    const existingList: GalleryImageItem[] =
+      Array.isArray(art.images) && art.images.length > 0
+        ? art.images
+            .filter((img) => img && img.url)
+            .map((img, idx) => ({
+              localId: `existing-${idx}-${Date.now()}`,
+              url: img.url,
+              publicId: img.publicId || null,
+              isPrimary: Boolean(img.isPrimary),
+              isNew: false,
+            }))
+        : art.imageSrc
+        ? [
+            {
+              localId: `existing-0-${Date.now()}`,
+              url: art.imageSrc,
+              publicId: art.cloudinaryPublicId || null,
+              isPrimary: true,
+              isNew: false,
+            },
+          ]
+        : [];
+
+    if (existingList.length > 0 && !existingList.some((img) => img.isPrimary)) {
+      existingList[0].isPrimary = true;
+    }
+
+    setGalleryImages(existingList);
+    setUploadProgress(null);
+    setModalError(null);
     setIsEditingArtwork(true);
     setTimeout(() => {
       if (modalScrollRef.current) modalScrollRef.current.scrollTop = 0;
@@ -532,66 +582,169 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onNavigate }) => {
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      setSelectedFile(file);
-      setUploadPreview(URL.createObjectURL(file));
+    if (!e.target.files || e.target.files.length === 0) return;
+
+    const files = Array.from(e.target.files);
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    const invalidFiles = files.filter((f) => !allowedTypes.includes(f.type));
+    if (invalidFiles.length > 0) {
+      setModalError('Only JPEG, PNG, and WebP images are supported.');
+      e.target.value = '';
+      return;
     }
+
+    const oversizedFiles = files.filter((f) => f.size > 15 * 1024 * 1024);
+    if (oversizedFiles.length > 0) {
+      setModalError('Each image must be 15 MB or smaller.');
+      e.target.value = '';
+      return;
+    }
+
+    setModalError(null);
+    setGalleryImages((prev) => {
+      const hasPrimary = prev.some((img) => img.isPrimary);
+      const added: GalleryImageItem[] = files.map((file, idx) => ({
+        localId: `new-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${idx}`,
+        url: URL.createObjectURL(file),
+        publicId: null,
+        isPrimary: !hasPrimary && idx === 0,
+        file,
+        isNew: true,
+      }));
+      return [...prev, ...added];
+    });
+
+    // Reset input so selecting additional batches works smoothly
+    e.target.value = '';
+  };
+
+  const handleRemoveGalleryImage = (localId: string) => {
+    setModalError(null);
+    setGalleryImages((prev) => {
+      const target = prev.find((img) => img.localId === localId);
+      if (target?.isNew && target.url.startsWith('blob:')) {
+        URL.revokeObjectURL(target.url);
+      }
+      const next = prev.filter((img) => img.localId !== localId);
+      if (next.length > 0 && !next.some((img) => img.isPrimary)) {
+        next[0] = { ...next[0], isPrimary: true };
+      }
+      return next;
+    });
+  };
+
+  const handleSetPrimaryImage = (localId: string) => {
+    setGalleryImages((prev) =>
+      prev.map((img) => ({
+        ...img,
+        isPrimary: img.localId === localId,
+      }))
+    );
+  };
+
+  const handleMoveGalleryImage = (index: number, direction: -1 | 1) => {
+    setGalleryImages((prev) => {
+      const targetIndex = index + direction;
+      if (targetIndex < 0 || targetIndex >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(targetIndex, 0, moved);
+      return copy;
+    });
   };
 
   const handleSaveArtwork = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
+
     if (!artworkForm.title.trim()) {
-      alert('Please enter an artwork title.');
+      setModalError('Please enter an artwork title.');
       return;
     }
-    if (!selectedFile && !artworkForm.imageSrc.trim()) {
-      alert('Please choose an image file for this artwork.');
+    if (galleryImages.length === 0) {
+      setModalError('Please add at least one photograph for this artwork.');
       return;
     }
 
     setIsLoading(true);
+    setModalError(null);
 
     try {
-      const formData = new FormData();
-      formData.append('title', artworkForm.title);
-      formData.append('category', artworkForm.category);
-      formData.append('medium', artworkForm.medium);
-      formData.append('dimensions', artworkForm.dimensions);
-      formData.append('price', artworkForm.price);
-      formData.append('framing', artworkForm.framing);
-      formData.append('status', artworkForm.status);
-      formData.append('year', artworkForm.year);
-      formData.append('description', artworkForm.description);
-      formData.append('aspectRatio', artworkForm.aspectRatio);
-      formData.append('featured', String(artworkForm.featured));
+      const workingList = [...galleryImages];
+      const pendingUploads = workingList.filter((img) => img.isNew && img.file);
+      let uploadedCount = 0;
 
-      if (selectedFile) {
-        formData.append('image', selectedFile);
-      } else if (artworkForm.imageSrc) {
-        formData.append('imageSrc', artworkForm.imageSrc);
+      for (let i = 0; i < workingList.length; i++) {
+        const item = workingList[i];
+        if (item.isNew && item.file) {
+          uploadedCount += 1;
+          setUploadProgress(`Uploading photograph ${uploadedCount} of ${pendingUploads.length}...`);
+          const uploaded = await uploadArtworkImageFile(item.file, artworkForm.title);
+          if (item.url.startsWith('blob:')) {
+            URL.revokeObjectURL(item.url);
+          }
+          workingList[i] = {
+            ...item,
+            url: uploaded.url,
+            publicId: uploaded.publicId,
+            isNew: false,
+            file: undefined,
+          };
+          setGalleryImages([...workingList]);
+        }
       }
+
+      setUploadProgress('Saving artwork record...');
+
+      const imagesPayload = workingList.map((img, idx) => ({
+        url: img.url,
+        publicId: img.publicId || null,
+        isPrimary: Boolean(img.isPrimary),
+        order: idx,
+      }));
 
       const url = editingArtworkId ? `/api/artworks/${editingArtworkId}` : '/api/artworks';
       const method = editingArtworkId ? 'PUT' : 'POST';
 
       const res = await apiFetch(url, {
         method,
-        body: formData,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: artworkForm.title,
+          category: artworkForm.category,
+          medium: artworkForm.medium,
+          dimensions: artworkForm.dimensions,
+          price: artworkForm.price,
+          framing: artworkForm.framing,
+          status: artworkForm.status,
+          year: artworkForm.year,
+          description: artworkForm.description,
+          aspectRatio: artworkForm.aspectRatio,
+          featured: artworkForm.featured,
+          images: imagesPayload,
+        }),
       });
 
       const data = await res.json().catch(() => null);
 
       if (res.ok && data?.status === 'ok') {
         setIsEditingArtwork(false);
+        setUploadProgress(null);
+        setStatusMessage({
+          type: 'success',
+          text: editingArtworkId
+            ? `"${artworkForm.title}" updated with ${imagesPayload.length} photograph${imagesPayload.length === 1 ? '' : 's'}.`
+            : `"${artworkForm.title}" added with ${imagesPayload.length} photograph${imagesPayload.length === 1 ? '' : 's'}.`,
+        });
         fetchArtworks();
         window.dispatchEvent(new CustomEvent('shalagallery-artworks-updated'));
       } else {
-        alert(data?.message || 'Failed to save artwork record.');
+        setModalError(data?.message || 'Failed to save artwork record.');
       }
-    } catch (e) {
-      alert('Error saving artwork. Check server connection.');
+    } catch (err: any) {
+      setModalError(err?.message || 'Error saving artwork. Please check your connection and try again.');
     } finally {
+      setUploadProgress(null);
       setIsLoading(false);
     }
   };
@@ -1142,6 +1295,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onNavigate }) => {
                       <span className="absolute top-2 right-2 text-[8px] uppercase tracking-wider px-2 py-0.5 bg-black/75 text-white backdrop-blur-sm">
                         {art.status}
                       </span>
+                      {Array.isArray(art.images) && art.images.length > 1 && (
+                        <span className="absolute bottom-2 left-2 text-[8px] uppercase tracking-wider px-2 py-0.5 bg-black/75 text-white backdrop-blur-sm flex items-center gap-1">
+                          <ImageIcon size={10} />
+                          {art.images.length} photos
+                        </span>
+                      )}
                     </div>
 
                     <h3 className="font-serif text-base text-theme-text">{art.title}</h3>
@@ -1488,46 +1647,144 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onNavigate }) => {
                   </div>
                 </div>
 
-                {/* Artwork Image Upload / Preview Area */}
-                <div className="flex flex-col gap-2">
-                  <label className="text-[9px] tracking-wider uppercase text-theme-text-muted font-semibold">
-                    Artwork Image *
-                  </label>
-                  <div className="p-5 border border-dashed border-theme-border bg-theme-bg-surface flex flex-col items-center justify-center gap-3">
-                    {uploadPreview ? (
-                      <div className="flex flex-col items-center gap-2">
-                        <div className="w-36 h-36 relative overflow-hidden border border-theme-border shadow-sm bg-theme-bg-card">
-                          <img
-                            src={uploadPreview}
-                            alt="Artwork preview"
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <span className="text-[10px] text-theme-text-muted text-center max-w-xs truncate">
-                          {selectedFile ? `Selected: ${selectedFile.name}` : 'Current artwork image'}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-center gap-2 py-3">
-                        <div className="p-3 bg-theme-bg-card border border-theme-border rounded-full">
-                          <ImageIcon size={24} className="text-theme-accent opacity-60" />
-                        </div>
-                        <span className="text-[11px] text-theme-text-muted">
-                          No image selected yet
-                        </span>
-                      </div>
-                    )}
-
-                    <label className="cursor-pointer bg-theme-bg-card border border-theme-border py-2 px-5 text-[9px] tracking-[0.2em] uppercase font-semibold hover:border-theme-accent hover:text-theme-accent transition-colors shadow-xs">
-                      {uploadPreview ? 'Change Image' : 'Choose Image'}
+                {/* Artwork Gallery / Multi-Image Upload & Management */}
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <label className="text-[9px] tracking-wider uppercase text-theme-text-muted font-semibold block">
+                        Artwork Gallery *
+                      </label>
+                      <span className="text-[10px] text-theme-text-muted">
+                        {galleryImages.length === 0
+                          ? 'Select one or more photographs. The first image is used as the cover.'
+                          : `${galleryImages.length} photograph${galleryImages.length === 1 ? '' : 's'} — select a cover image, reorder, or add more.`}
+                      </span>
+                    </div>
+                    <label className="cursor-pointer bg-theme-bg-card border border-theme-border py-1.5 px-3.5 text-[9px] tracking-[0.18em] uppercase font-semibold hover:border-theme-accent hover:text-theme-accent transition-colors shadow-xs flex items-center gap-1.5 shrink-0">
+                      <Upload size={11} />
+                      <span>{galleryImages.length > 0 ? 'Add Images' : 'Choose Images'}</span>
                       <input
                         type="file"
+                        multiple
                         accept="image/jpeg,image/png,image/webp"
                         onChange={handleFileChange}
                         className="hidden"
                       />
                     </label>
                   </div>
+
+                  {modalError && (
+                    <div className="p-2.5 bg-red-900/20 border border-red-500/40 text-red-400 text-[11px] flex items-center gap-2">
+                      <AlertCircle size={14} className="shrink-0" />
+                      <span>{modalError}</span>
+                    </div>
+                  )}
+
+                  {galleryImages.length === 0 ? (
+                    <label className="cursor-pointer p-6 border border-dashed border-theme-border bg-theme-bg-surface flex flex-col items-center justify-center gap-2.5 hover:border-theme-accent/60 transition-colors">
+                      <div className="p-3 bg-theme-bg-card border border-theme-border rounded-full">
+                        <ImageIcon size={24} className="text-theme-accent opacity-60" />
+                      </div>
+                      <span className="text-[11px] text-theme-text font-medium">
+                        Click to choose photographs from your device
+                      </span>
+                      <span className="text-[10px] text-theme-text-muted">
+                        You can select multiple JPEG, PNG, or WebP files at once
+                      </span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleFileChange}
+                        className="hidden"
+                      />
+                    </label>
+                  ) : (
+                    <div className="p-3 border border-theme-border bg-theme-bg-surface">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {galleryImages.map((img, index) => (
+                          <div
+                            key={img.localId}
+                            className={`relative flex flex-col border bg-theme-bg-card overflow-hidden transition-all ${
+                              img.isPrimary ? 'border-theme-accent ring-1 ring-theme-accent/40' : 'border-theme-border'
+                            }`}
+                          >
+                            {/* Image Preview */}
+                            <div className="relative aspect-square bg-theme-bg-surface overflow-hidden">
+                              <img
+                                src={img.url}
+                                alt={`Artwork view ${index + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                              {img.isPrimary && (
+                                <span className="absolute top-1.5 left-1.5 bg-theme-accent text-gallery-black text-[8px] font-bold uppercase tracking-wider px-1.5 py-0.5 flex items-center gap-1 shadow-xs">
+                                  <Star size={9} className="fill-current" />
+                                  Cover
+                                </span>
+                              )}
+                              {img.isNew && (
+                                <span className="absolute bottom-1.5 left-1.5 bg-black/75 text-white text-[8px] uppercase tracking-wider px-1.5 py-0.5">
+                                  New
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveGalleryImage(img.localId)}
+                                className="absolute top-1.5 right-1.5 p-1 bg-black/70 hover:bg-red-600 text-white rounded-full transition-colors cursor-pointer"
+                                title="Remove image"
+                                aria-label={`Remove image ${index + 1}`}
+                              >
+                                <X size={11} />
+                              </button>
+                            </div>
+
+                            {/* Controls: Reorder & Set Cover */}
+                            <div className="flex items-center justify-between px-2 py-1.5 border-t border-theme-border bg-theme-bg-card text-[9px]">
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveGalleryImage(index, -1)}
+                                  disabled={index === 0}
+                                  className="p-1 text-theme-text-muted hover:text-theme-text disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                                  title="Move earlier"
+                                  aria-label="Move image earlier"
+                                >
+                                  <ChevronLeft size={12} />
+                                </button>
+                                <span className="text-[9px] text-theme-text-muted font-mono px-0.5">
+                                  {index + 1}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveGalleryImage(index, 1)}
+                                  disabled={index === galleryImages.length - 1}
+                                  className="p-1 text-theme-text-muted hover:text-theme-text disabled:opacity-25 cursor-pointer disabled:cursor-default"
+                                  title="Move later"
+                                  aria-label="Move image later"
+                                >
+                                  <ChevronRight size={12} />
+                                </button>
+                              </div>
+
+                              {img.isPrimary ? (
+                                <span className="text-[8px] uppercase tracking-wider text-theme-accent font-semibold">
+                                  Primary
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetPrimaryImage(img.localId)}
+                                  className="text-[8px] uppercase tracking-wider text-theme-text-muted hover:text-theme-accent font-semibold cursor-pointer"
+                                >
+                                  Set Cover
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-1">
@@ -1559,22 +1816,35 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({ onNavigate }) => {
             </div>
 
             {/* Modal Footer - Fixed Bottom */}
-            <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-theme-border bg-theme-bg-surface/50 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsEditingArtwork(false)}
-                className="px-4 py-2 border border-theme-border text-[9px] tracking-wider uppercase text-theme-text-muted hover:text-theme-text hover:border-theme-text transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form="artwork-form"
-                disabled={isLoading}
-                className="bg-theme-text text-theme-bg px-6 py-2 text-[9px] tracking-[0.25em] uppercase font-semibold hover:bg-theme-accent hover:text-white transition-colors cursor-pointer flex items-center gap-2"
-              >
-                {isLoading ? <Loader2 size={12} className="animate-spin" /> : 'Save Record'}
-              </button>
+            <div className="flex items-center justify-between gap-3 px-6 py-4 border-t border-theme-border bg-theme-bg-surface/50 shrink-0">
+              <div className="text-[10px] text-theme-accent font-medium truncate">
+                {uploadProgress || ''}
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => setIsEditingArtwork(false)}
+                  className="px-4 py-2 border border-theme-border text-[9px] tracking-wider uppercase text-theme-text-muted hover:text-theme-text hover:border-theme-text transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  form="artwork-form"
+                  disabled={isLoading}
+                  className="bg-theme-text text-theme-bg px-6 py-2 text-[9px] tracking-[0.25em] uppercase font-semibold hover:bg-theme-accent hover:text-white transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-70"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 size={12} className="animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    'Save Record'
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -60,3 +60,51 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
     credentials: 'include', // Ensure HttpOnly cookies are passed in all environments
   });
 }
+
+const PRODUCTION_RENDER_URL = 'https://shala-gallery.onrender.com';
+
+export function getUploadApiUrl(path: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  if (API_BASE_URL) {
+    return `${API_BASE_URL}${cleanPath}`;
+  }
+  if (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
+    return `${PRODUCTION_RENDER_URL}${cleanPath}`;
+  }
+  return cleanPath;
+}
+
+export async function uploadArtworkImageFile(
+  file: File,
+  title?: string
+): Promise<{ url: string; publicId: string | null }> {
+  const formData = new FormData();
+  formData.append('image', file);
+  if (title && title.trim()) {
+    formData.append('title', title.trim());
+  }
+
+  const token = getStoredAdminToken();
+  const headers = new Headers();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const url = getUploadApiUrl('/api/artworks/upload-image');
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: formData,
+    credentials: 'include',
+  });
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data?.status !== 'ok' || !data?.data?.url) {
+    throw new Error(data?.message || `Failed to upload "${file.name}".`);
+  }
+
+  return {
+    url: data.data.url,
+    publicId: data.data.publicId || null,
+  };
+}

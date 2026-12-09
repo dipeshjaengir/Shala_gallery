@@ -6,6 +6,13 @@ export type ArtworkCategory =
 
 export type ArtworkStatus = 'available' | 'sold' | 'commissioned' | 'private_collection';
 
+export interface ArtworkImage {
+  url: string;
+  publicId?: string | null;
+  isPrimary?: boolean;
+  order?: number;
+}
+
 export interface Artwork {
   id: string;
   title: string;
@@ -22,6 +29,7 @@ export interface Artwork {
   order?: number;
   commissionSubtype?: 'Islamic-Inspired' | 'Landscapes & Nature' | string;
   imagePlaceholderNote?: string;
+  images?: ArtworkImage[];
   // Visual artwork presentation parameters
   visualStyle: {
     baseTone: string;

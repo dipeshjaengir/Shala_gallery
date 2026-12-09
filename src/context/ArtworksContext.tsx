@@ -129,6 +129,28 @@ export function sortArtworksInCanonicalOrder(artworks: ArtworkWithAsset[]): Artw
 }
 
 export function mapMongoArtwork(item: any): ArtworkWithAsset {
+  const rawImages = Array.isArray(item.images) && item.images.length > 0
+    ? item.images
+        .filter((img: any) => img && typeof img.url === 'string' && img.url.trim())
+        .map((img: any, idx: number) => ({
+          url: img.url.trim(),
+          publicId: img.publicId || null,
+          isPrimary: Boolean(img.isPrimary),
+          order: typeof img.order === 'number' ? img.order : idx,
+        }))
+    : item.imageSrc
+    ? [
+        {
+          url: item.imageSrc,
+          publicId: item.cloudinaryPublicId || null,
+          isPrimary: true,
+          order: 0,
+        },
+      ]
+    : [];
+
+  const primaryImage = rawImages.find((img: any) => img.isPrimary) || rawImages[0];
+
   return {
     id: String(item.id || item._id || item.title?.toLowerCase().replace(/\s+/g, '-')),
     title: item.title || 'Untitled',
@@ -144,7 +166,8 @@ export function mapMongoArtwork(item: any): ArtworkWithAsset {
     featured: Boolean(item.featured),
     order: typeof item.order === 'number' ? item.order : undefined,
     commissionSubtype: item.commissionSubtype || undefined,
-    imageSrc: item.imageSrc || '',
+    imageSrc: primaryImage?.url || item.imageSrc || '',
+    images: rawImages,
     artistPhotoSrc: item.artistPhotoSrc || undefined,
     createdAt: item.createdAt,
     visualStyle: item.visualStyle && item.visualStyle.baseTone ? item.visualStyle : {

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ChevronLeft, ChevronRight, MessageSquare } from 'lucide-react';
 import { ArtworkWithAsset, ARTWORKS_DATA } from '../data/artworks';
@@ -24,6 +24,40 @@ export const ArtworkModal: React.FC<ArtworkModalProps> = ({
   const currentIndex = artwork
     ? artworkList.findIndex((a) => (a.id && artwork.id && a.id === artwork.id) || a.title === artwork.title)
     : -1;
+
+  const galleryImages = useMemo(() => {
+    if (!artwork) return [];
+    if (Array.isArray(artwork.images) && artwork.images.length > 0) {
+      const valid = artwork.images.filter((img) => img && img.url);
+      if (valid.length > 0) return valid;
+    }
+    return artwork.imageSrc ? [{ url: artwork.imageSrc, isPrimary: true }] : [];
+  }, [artwork]);
+
+  const initialImageIndex = useMemo(() => {
+    const idx = galleryImages.findIndex((img) => img.isPrimary);
+    return idx >= 0 ? idx : 0;
+  }, [galleryImages]);
+
+  const [activeImageIndex, setActiveImageIndex] = useState<number>(0);
+
+  useEffect(() => {
+    setActiveImageIndex(initialImageIndex);
+  }, [artwork?.id, artwork?.title, initialImageIndex]);
+
+  const activeImageUrl = galleryImages[activeImageIndex]?.url || artwork?.imageSrc || '';
+
+  const handlePrevImage = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (galleryImages.length <= 1) return;
+    setActiveImageIndex((prev) => (prev - 1 + galleryImages.length) % galleryImages.length);
+  };
+
+  const handleNextImage = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (galleryImages.length <= 1) return;
+    setActiveImageIndex((prev) => (prev + 1) % galleryImages.length);
+  };
 
   const handlePrev = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -115,22 +149,84 @@ export const ArtworkModal: React.FC<ArtworkModalProps> = ({
             className="w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-14 items-center"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Left Column: Framed Artwork with Clean White Matting (Matching Reference Screenshot) */}
+            {/* Left Column: Framed Artwork with Clean White Matting & Multi-Image Gallery */}
             <motion.div
               key={artwork.id}
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.98 }}
               transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-7 flex justify-center items-center"
+              className="lg:col-span-7 flex flex-col justify-center items-center w-full"
             >
-              <div className="relative w-full bg-white p-5 sm:p-8 md:p-12 border border-[#E5E0D8] shadow-sm flex items-center justify-center">
+              <div className="relative w-full bg-white p-5 sm:p-8 md:p-12 border border-[#E5E0D8] shadow-sm flex items-center justify-center group">
                 <img
-                  src={artwork.imageSrc}
-                  alt={artwork.title}
-                  className="max-h-[58vh] sm:max-h-[64vh] md:max-h-[68vh] w-auto h-auto object-contain select-none shadow-xs"
+                  key={activeImageUrl}
+                  src={activeImageUrl}
+                  alt={`${artwork.title}${galleryImages.length > 1 ? ` — View ${activeImageIndex + 1} of ${galleryImages.length}` : ''}`}
+                  decoding="async"
+                  className="max-h-[54vh] sm:max-h-[60vh] md:max-h-[64vh] w-auto h-auto object-contain select-none shadow-xs transition-opacity duration-300"
                 />
+
+                {galleryImages.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handlePrevImage}
+                      className="absolute left-2 sm:left-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-[#FAF9F6]/90 hover:bg-[#1F1E1B] text-[#1F1E1B] hover:text-[#FAF9F6] border border-[#E7E2DA] shadow-sm transition-all cursor-pointer opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                      aria-label="Previous photograph"
+                    >
+                      <ChevronLeft size={18} strokeWidth={1.5} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleNextImage}
+                      className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-[#FAF9F6]/90 hover:bg-[#1F1E1B] text-[#1F1E1B] hover:text-[#FAF9F6] border border-[#E7E2DA] shadow-sm transition-all cursor-pointer opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                      aria-label="Next photograph"
+                    >
+                      <ChevronRight size={18} strokeWidth={1.5} />
+                    </button>
+
+                    <div className="absolute bottom-2.5 right-3 px-2.5 py-1 bg-[#FAF9F6]/90 border border-[#E7E2DA] text-[9px] font-mono tracking-[0.2em] text-[#6B665E] uppercase">
+                      {String(activeImageIndex + 1).padStart(2, '0')} / {String(galleryImages.length).padStart(2, '0')}
+                    </div>
+                  </>
+                )}
               </div>
+
+              {/* Clickable Thumbnail Strip (shown when artwork has multiple photographs) */}
+              {galleryImages.length > 1 && (
+                <div className="w-full mt-3.5 flex items-center justify-start sm:justify-center gap-2.5 overflow-x-auto pb-1 px-1">
+                  {galleryImages.map((img, idx) => {
+                    const isActive = idx === activeImageIndex;
+                    return (
+                      <button
+                        key={`${img.url}-${idx}`}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveImageIndex(idx);
+                        }}
+                        aria-label={`View photograph ${idx + 1} of ${galleryImages.length}`}
+                        aria-pressed={isActive}
+                        className={`relative shrink-0 w-14 h-14 sm:w-16 sm:h-16 bg-white p-1 border transition-all cursor-pointer ${
+                          isActive
+                            ? 'border-[#8C7B50] ring-1 ring-[#8C7B50] shadow-xs opacity-100'
+                            : 'border-[#E5E0D8] opacity-65 hover:opacity-100 hover:border-[#8C7B50]/60'
+                        }`}
+                      >
+                        <img
+                          src={img.url}
+                          alt={`${artwork.title} thumbnail ${idx + 1}`}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-cover select-none"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </motion.div>
 
             {/* Right Column: Information Panel (Matching Reference Screenshot Exactly) */}

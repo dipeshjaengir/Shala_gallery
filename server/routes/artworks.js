@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import { Artwork } from '../models/Artwork.js';
 import { requireAdmin } from '../middleware/auth.js';
-import { uploadArtworkStream, deleteArtworkAsset } from '../config/cloudinary.js';
+import { uploadArtworkStream, deleteArtworkAsset, CLOUDINARY_FOLDER } from '../config/cloudinary.js';
 
 const router = Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -154,6 +154,14 @@ const getFallbackArtworks = () => {
           order: index + 1,
           imageSrc: item.secure_url,
           cloudinaryPublicId: item.public_id,
+          images: [
+            {
+              url: item.secure_url,
+              publicId: item.public_id || null,
+              isPrimary: true,
+              order: 0,
+            },
+          ],
           commissionSubtype: item.commissionSubtype || null,
         }));
     } catch (e) {
@@ -167,7 +175,8 @@ const getFallbackArtworks = () => {
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 15 * 1024 * 1024, // 15MB
+    fileSize: 15 * 1024 * 1024, // 15MB per image
+    files: 15,
   },
   fileFilter: (req, file, cb) => {
     const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -178,6 +187,84 @@ const upload = multer({
     }
   },
 });
+
+const handleUploadMiddleware = (middleware) => (req, res, next) => {
+  middleware(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({
+        status: 'error',
+        message: err.message || 'Image upload validation failed.',
+      });
+    }
+    next();
+  });
+};
+
+const uploadSingleImage = handleUploadMiddleware(upload.single('image'));
+const uploadArtworkImages = handleUploadMiddleware(
+  upload.fields([
+    { name: 'images', maxCount: 15 },
+    { name: 'image', maxCount: 1 },
+  ])
+);
+
+const isValidCloudinaryAsset = (url, publicId) => {
+  if (!url || typeof url !== 'string') return false;
+  const trimmedUrl = url.trim();
+  if (!trimmedUrl.startsWith('https://res.cloudinary.com/')) return false;
+  if (publicId && typeof publicId === 'string') {
+    if (!publicId.trim().startsWith(`${CLOUDINARY_FOLDER}/`)) return false;
+  }
+  return true;
+};
+
+const normalizeImagesArray = (rawImages) => {
+  if (!Array.isArray(rawImages) || rawImages.length === 0) return null;
+
+  let primaryAssigned = false;
+  const normalized = rawImages
+    .filter((img) => img && typeof img.url === 'string' && img.url.trim())
+    .map((img, idx) => {
+      const wantsPrimary = Boolean(img.isPrimary) && !primaryAssigned;
+      if (wantsPrimary) primaryAssigned = true;
+      return {
+        url: img.url.trim(),
+        publicId: img.publicId && typeof img.publicId === 'string' ? img.publicId.trim() : null,
+        isPrimary: wantsPrimary,
+        order: idx,
+      };
+    });
+
+  if (normalized.length === 0) return null;
+  if (!primaryAssigned) {
+    normalized[0].isPrimary = true;
+  }
+
+  const primaryImage = normalized.find((img) => img.isPrimary) || normalized[0];
+  return { normalizedImages: normalized, primaryImage };
+};
+
+const getExistingArtworkImages = (artwork) => {
+  if (Array.isArray(artwork.images) && artwork.images.length > 0) {
+    return artwork.images.map((img, idx) => ({
+      url: img.url,
+      publicId: img.publicId || null,
+      isPrimary: Boolean(img.isPrimary),
+      order: typeof img.order === 'number' ? img.order : idx,
+    }));
+  }
+  if (artwork.imageSrc) {
+    return [
+      {
+        url: artwork.imageSrc,
+        publicId: artwork.cloudinaryPublicId || null,
+        isPrimary: true,
+        order: 0,
+      },
+    ];
+  }
+  return [];
+};
 
 // GET /api/artworks - Public: Retrieve all artworks
 router.get('/', async (req, res) => {
@@ -228,8 +315,34 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// POST /api/artworks - Protected (Admin): Create artwork with optional Cloudinary upload
-router.post('/', requireAdmin, upload.single('image'), async (req, res) => {
+// POST /api/artworks/upload-image - Protected (Admin): Upload a single artwork image to Cloudinary
+router.post('/upload-image', requireAdmin, uploadSingleImage, async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ status: 'error', message: 'No image file provided.' });
+    }
+    const label = typeof req.body?.title === 'string' && req.body.title.trim() ? req.body.title.trim() : 'artwork';
+    const uploadResult = await uploadArtworkStream(req.file.buffer, label);
+
+    res.status(201).json({
+      status: 'ok',
+      data: {
+        url: uploadResult.secure_url,
+        publicId: uploadResult.public_id,
+        width: uploadResult.width,
+        height: uploadResult.height,
+        format: uploadResult.format,
+      },
+    });
+  } catch (error) {
+    console.error('[Artwork Image Upload Error]', error.message);
+    res.status(500).json({ status: 'error', message: error.message || 'Failed to upload image.' });
+  }
+});
+
+// POST /api/artworks - Protected (Admin): Create artwork with single or multiple Cloudinary uploads
+router.post('/', requireAdmin, uploadArtworkImages, async (req, res) => {
+  const newlyUploadedPublicIds = [];
   try {
     const {
       title,
@@ -259,22 +372,78 @@ router.post('/', requireAdmin, upload.single('image'), async (req, res) => {
       return res.status(400).json({ status: 'error', message: 'Invalid artwork category.' });
     }
 
-    let imageSrc = req.body.imageSrc;
-    let cloudinaryPublicId = null;
+    let finalImages = [];
 
-    // Handle Cloudinary upload if a binary file was submitted
-    if (req.file) {
-      const uploadResult = await uploadArtworkStream(req.file.buffer, title.trim());
-      imageSrc = uploadResult.secure_url;
-      cloudinaryPublicId = uploadResult.public_id;
+    // 1. Check if pre-uploaded images JSON array was submitted
+    if (req.body.images) {
+      let parsedImages = req.body.images;
+      if (typeof parsedImages === 'string') {
+        try {
+          parsedImages = JSON.parse(parsedImages);
+        } catch {
+          return res.status(400).json({ status: 'error', message: 'Invalid images payload format.' });
+        }
+      }
+      if (Array.isArray(parsedImages)) {
+        for (const item of parsedImages) {
+          if (!isValidCloudinaryAsset(item?.url, item?.publicId)) {
+            return res.status(400).json({ status: 'error', message: 'Invalid image asset reference.' });
+          }
+        }
+        finalImages = parsedImages;
+      }
     }
 
-    if (!imageSrc) {
+    // 2. Handle direct multipart file uploads ('images' and/or legacy 'image')
+    const uploadedFiles = [
+      ...(req.files?.images || []),
+      ...(req.files?.image || []),
+    ];
+
+    if (uploadedFiles.length > 0) {
+      const primaryIndexRaw = Number(req.body.primaryIndex);
+      const primaryIndex = !isNaN(primaryIndexRaw) && primaryIndexRaw >= 0 && primaryIndexRaw < uploadedFiles.length
+        ? primaryIndexRaw
+        : 0;
+
+      const uploadedResults = [];
+      for (const file of uploadedFiles) {
+        const result = await uploadArtworkStream(file.buffer, title.trim());
+        newlyUploadedPublicIds.push(result.public_id);
+        uploadedResults.push(result);
+      }
+
+      const multipartImages = uploadedResults.map((result, idx) => ({
+        url: result.secure_url,
+        publicId: result.public_id,
+        isPrimary: finalImages.length === 0 && idx === primaryIndex,
+        order: finalImages.length + idx,
+      }));
+
+      finalImages = [...finalImages, ...multipartImages];
+    }
+
+    // 3. Fallback to legacy single imageSrc field
+    if (finalImages.length === 0 && typeof req.body.imageSrc === 'string' && req.body.imageSrc.trim()) {
+      finalImages = [
+        {
+          url: req.body.imageSrc.trim(),
+          publicId: null,
+          isPrimary: true,
+          order: 0,
+        },
+      ];
+    }
+
+    const normalizedResult = normalizeImagesArray(finalImages);
+    if (!normalizedResult) {
       return res.status(400).json({
         status: 'error',
-        message: 'Please choose an image file for this artwork.',
+        message: 'Please choose at least one image file for this artwork.',
       });
     }
+
+    const { normalizedImages, primaryImage } = normalizedResult;
 
     let orderNum = Number(req.body.order);
     if (isNaN(orderNum) || orderNum <= 0) {
@@ -298,12 +467,13 @@ router.post('/', requireAdmin, upload.single('image'), async (req, res) => {
       aspectRatio: validAspectRatios.includes(aspectRatio) ? aspectRatio : 'portrait',
       featured: featured === true || featured === 'true',
       order: orderNum,
-      imageSrc,
-      cloudinaryPublicId,
+      imageSrc: primaryImage.url,
+      cloudinaryPublicId: primaryImage.publicId || null,
+      images: normalizedImages,
       commissionSubtype: commissionSubtype && typeof commissionSubtype === 'string' ? commissionSubtype.trim() : null,
     });
 
-    console.log(`[Artworks] Created artwork record: ${artwork.title} (ID: ${artwork._id})`);
+    console.log(`[Artworks] Created artwork record: ${artwork.title} (ID: ${artwork._id}, images: ${normalizedImages.length})`);
 
     res.status(201).json({
       status: 'ok',
@@ -311,16 +481,22 @@ router.post('/', requireAdmin, upload.single('image'), async (req, res) => {
       data: artwork,
     });
   } catch (error) {
+    // Clean up any newly uploaded Cloudinary assets if creation failed
+    for (const pubId of newlyUploadedPublicIds) {
+      await deleteArtworkAsset(pubId);
+    }
     console.error('[Artwork Creation Error]', error.message);
     res.status(500).json({ status: 'error', message: error.message || 'Failed to create artwork.' });
   }
 });
 
-// PUT /api/artworks/:id - Protected (Admin): Update artwork
-router.put('/:id', requireAdmin, upload.single('image'), async (req, res) => {
+// PUT /api/artworks/:id - Protected (Admin): Update artwork and manage multi-image gallery
+router.put('/:id', requireAdmin, uploadArtworkImages, async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(400).json({ status: 'error', message: 'Invalid artwork identifier.' });
   }
+
+  const newlyUploadedPublicIds = [];
 
   try {
     const artwork = await Artwork.findById(req.params.id);
@@ -392,22 +568,111 @@ router.put('/:id', requireAdmin, upload.single('image'), async (req, res) => {
       artwork.commissionSubtype = typeof commissionSubtype === 'string' && commissionSubtype.trim() ? commissionSubtype.trim() : null;
     }
 
-    // If new image file is uploaded, upload to Cloudinary and clean up previous Cloudinary asset
-    if (req.file) {
-      const uploadResult = await uploadArtworkStream(req.file.buffer, artwork.title);
-      const oldPublicId = artwork.cloudinaryPublicId;
+    const existingImages = getExistingArtworkImages(artwork);
+    const existingUrlsSet = new Set(existingImages.map((img) => img.url));
 
-      artwork.imageSrc = uploadResult.secure_url;
-      artwork.cloudinaryPublicId = uploadResult.public_id;
+    let nextImages = null;
 
-      if (oldPublicId) {
-        await deleteArtworkAsset(oldPublicId);
+    // 1. If explicit images array is provided (pre-uploaded + kept/reordered existing images)
+    if (req.body.images !== undefined) {
+      let parsedImages = req.body.images;
+      if (typeof parsedImages === 'string') {
+        try {
+          parsedImages = JSON.parse(parsedImages);
+        } catch {
+          return res.status(400).json({ status: 'error', message: 'Invalid images payload format.' });
+        }
       }
+
+      if (!Array.isArray(parsedImages)) {
+        return res.status(400).json({ status: 'error', message: 'Images must be an array.' });
+      }
+
+      for (const item of parsedImages) {
+        const url = typeof item?.url === 'string' ? item.url.trim() : '';
+        const publicId = typeof item?.publicId === 'string' ? item.publicId.trim() : null;
+        if (!url) {
+          return res.status(400).json({ status: 'error', message: 'Each image must include a valid URL.' });
+        }
+        // Only allow URLs already on this artwork OR valid Cloudinary assets in the configured folder
+        if (!existingUrlsSet.has(url) && !isValidCloudinaryAsset(url, publicId)) {
+          return res.status(400).json({ status: 'error', message: 'Invalid image asset reference.' });
+        }
+      }
+
+      nextImages = parsedImages;
+    }
+
+    // 2. Handle direct multipart uploads if attached
+    const newMultipartFiles = req.files?.images || [];
+    const legacySingleFile = req.files?.image?.[0] || null;
+
+    if (newMultipartFiles.length > 0) {
+      const baseList = nextImages !== null ? nextImages : [...existingImages];
+      for (const file of newMultipartFiles) {
+        const uploadResult = await uploadArtworkStream(file.buffer, artwork.title);
+        newlyUploadedPublicIds.push(uploadResult.public_id);
+        baseList.push({
+          url: uploadResult.secure_url,
+          publicId: uploadResult.public_id,
+          isPrimary: baseList.length === 0,
+          order: baseList.length,
+        });
+      }
+      nextImages = baseList;
+    } else if (legacySingleFile) {
+      const uploadResult = await uploadArtworkStream(legacySingleFile.buffer, artwork.title);
+      newlyUploadedPublicIds.push(uploadResult.public_id);
+      const baseList = nextImages !== null ? nextImages : [...existingImages];
+      // Replace primary image while preserving additional gallery images
+      const nonPrimary = baseList.filter((img) => !img.isPrimary);
+      nextImages = [
+        {
+          url: uploadResult.secure_url,
+          publicId: uploadResult.public_id,
+          isPrimary: true,
+          order: 0,
+        },
+        ...nonPrimary,
+      ];
+    }
+
+    let removedPublicIds = [];
+
+    if (nextImages !== null) {
+      const normalizedResult = normalizeImagesArray(nextImages);
+      if (!normalizedResult) {
+        for (const pubId of newlyUploadedPublicIds) {
+          await deleteArtworkAsset(pubId);
+        }
+        return res.status(400).json({
+          status: 'error',
+          message: 'Artwork must have at least one image.',
+        });
+      }
+
+      const { normalizedImages, primaryImage } = normalizedResult;
+      const retainedPublicIds = new Set(
+        normalizedImages.map((img) => img.publicId).filter(Boolean)
+      );
+
+      removedPublicIds = existingImages
+        .map((img) => img.publicId)
+        .filter((pubId) => pubId && !retainedPublicIds.has(pubId));
+
+      artwork.images = normalizedImages;
+      artwork.imageSrc = primaryImage.url;
+      artwork.cloudinaryPublicId = primaryImage.publicId || null;
     }
 
     await artwork.save();
 
-    console.log(`[Artworks] Updated artwork record: ${artwork.title}`);
+    // Clean up removed Cloudinary assets only after DB save succeeds
+    for (const oldPubId of removedPublicIds) {
+      await deleteArtworkAsset(oldPubId);
+    }
+
+    console.log(`[Artworks] Updated artwork record: ${artwork.title} (images: ${artwork.images?.length || 1})`);
 
     res.json({
       status: 'ok',
@@ -415,12 +680,15 @@ router.put('/:id', requireAdmin, upload.single('image'), async (req, res) => {
       data: artwork,
     });
   } catch (error) {
+    for (const pubId of newlyUploadedPublicIds) {
+      await deleteArtworkAsset(pubId);
+    }
     console.error('[Artwork Update Error]', error.message);
     res.status(500).json({ status: 'error', message: error.message || 'Failed to update artwork.' });
   }
 });
 
-// DELETE /api/artworks/:id - Protected (Admin): Delete artwork and associated Cloudinary asset
+// DELETE /api/artworks/:id - Protected (Admin): Delete artwork and all associated Cloudinary assets
 router.delete('/:id', requireAdmin, async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(400).json({ status: 'error', message: 'Invalid artwork identifier.' });
@@ -432,9 +700,21 @@ router.delete('/:id', requireAdmin, async (req, res) => {
       return res.status(404).json({ status: 'error', message: 'Artwork not found.' });
     }
 
-    // Safely delete Cloudinary image if it exists
+    // Safely delete all associated Cloudinary images
+    const publicIdsToDelete = new Set();
     if (artwork.cloudinaryPublicId) {
-      await deleteArtworkAsset(artwork.cloudinaryPublicId);
+      publicIdsToDelete.add(artwork.cloudinaryPublicId);
+    }
+    if (Array.isArray(artwork.images)) {
+      for (const img of artwork.images) {
+        if (img?.publicId) {
+          publicIdsToDelete.add(img.publicId);
+        }
+      }
+    }
+
+    for (const pubId of publicIdsToDelete) {
+      await deleteArtworkAsset(pubId);
     }
 
     await Artwork.findByIdAndDelete(req.params.id);

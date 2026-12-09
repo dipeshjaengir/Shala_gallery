@@ -68,6 +68,17 @@ const artworkSchema = new mongoose.Schema(
       default: null,
       trim: true,
     },
+    images: {
+      type: [
+        {
+          url: { type: String, required: true, trim: true },
+          publicId: { type: String, default: null, trim: true },
+          isPrimary: { type: Boolean, default: false },
+          order: { type: Number, default: 0 },
+        },
+      ],
+      default: [],
+    },
     commissionSubtype: {
       type: String,
       default: null,
@@ -89,6 +100,16 @@ const artworkSchema = new mongoose.Schema(
       virtuals: true,
       transform: (doc, ret) => {
         ret.id = ret._id.toString();
+        if ((!Array.isArray(ret.images) || ret.images.length === 0) && ret.imageSrc) {
+          ret.images = [
+            {
+              url: ret.imageSrc,
+              publicId: ret.cloudinaryPublicId || null,
+              isPrimary: true,
+              order: 0,
+            },
+          ];
+        }
         delete ret.__v;
         return ret;
       },
