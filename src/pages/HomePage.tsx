@@ -32,16 +32,16 @@ export const HomePage: React.FC<HomePageProps> = ({
         {/* Full-bleed background image covering the entire viewport */}
         <div className="absolute inset-0 z-0">
           <img
-            src="https://res.cloudinary.com/ieyxmxrp/image/upload/v1793014209/shala_gallery/shala_gallery/artist-photo-calligraphy-hero.jpg"
-            alt="Asma Shala creating Arabic calligraphy"
-            className="w-full h-full object-cover object-[center_35%] sm:object-[center_30%]"
+            src="/asma-hero.jpg"
+            alt="Asma Shala hanging an original landscape painting"
+            className="w-full h-full object-cover object-[42%_25%] sm:object-[center_35%]"
             loading="eager"
             fetchPriority="high"
             decoding="async"
           />
-          {/* Subtle dark vignette/overlay to ensure text readability while keeping Asma visually prominent */}
-          <div className="absolute inset-0 bg-black/35 sm:bg-black/30" />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
+          {/* Subtle dark vignette/overlay to ensure text readability while keeping Asma and the artwork visually prominent */}
+          <div className="absolute inset-0 bg-black/45 sm:bg-black/40" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/20" />
         </div>
 
         {/* Content placed directly over the background image */}
@@ -50,9 +50,9 @@ export const HomePage: React.FC<HomePageProps> = ({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-            className="text-theme-accent font-sans text-[10px] sm:text-xs md:text-sm tracking-[0.3em] sm:tracking-[0.4em] uppercase font-semibold mb-2 sm:mb-4 block drop-shadow-sm"
+            className="text-theme-accent font-sans text-[10px] sm:text-xs md:text-sm tracking-[0.28em] sm:tracking-[0.38em] uppercase font-semibold mb-2 sm:mb-4 block drop-shadow-sm"
           >
-            FINE ARTIST &bull; CALLIGRAPHER &bull; IRELAND
+            FINE ARTIST &amp; CALLIGRAPHER. IRELAND
           </motion.span>
 
           <motion.h1
@@ -68,9 +68,9 @@ export const HomePage: React.FC<HomePageProps> = ({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.2, duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-            className="font-serif uppercase tracking-[0.24em] sm:tracking-[0.28em] text-warm-white/90 mt-2 sm:mt-3 text-xs sm:text-base md:text-lg font-light drop-shadow-sm"
+            className="font-serif uppercase tracking-[0.22em] sm:tracking-[0.28em] text-warm-white/95 mt-2 sm:mt-3 text-xs sm:text-base md:text-lg font-light drop-shadow-sm"
           >
-            Art That Holds A Story
+            CREATING ART WITH INTENTION
           </motion.p>
 
           {/* Action Buttons directly over background */}
@@ -130,7 +130,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 6
               </span>
               <span className="font-sans text-[10px] sm:text-[11px] uppercase tracking-[0.25em] text-theme-text-muted mt-2 font-medium">
-                Countries
+                Countries Shipped To
               </span>
             </div>
           </div>

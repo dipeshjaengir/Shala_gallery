@@ -17,14 +17,14 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             SHALAGALLERY
           </h4>
           <p className="font-sans text-[9px] tracking-[0.2em] uppercase text-theme-text-muted opacity-55 mt-1.5">
-            Fine Art &amp; Arabic Calligraphy by Asma Shala
+            FINE ART &amp; CALLIGRAPHY BY ASMA SHALA
           </p>
           <div className="flex flex-wrap justify-center md:justify-start gap-3 mt-3 text-[9px] font-sans text-theme-text-muted opacity-65 tracking-widest uppercase">
             <span>15+ Years Practice</span>
             <span>&bull;</span>
             <span>140+ Works Sold</span>
             <span>&bull;</span>
-            <span>6 Countries</span>
+            <span>6 Countries Shipped To</span>
           </div>
         </div>
 
