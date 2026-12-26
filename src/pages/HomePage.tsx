@@ -28,24 +28,51 @@ export const HomePage: React.FC<HomePageProps> = ({
   return (
     <div className="relative z-10 w-full overflow-hidden">
       {/* 1. FULL-SCREEN IMMERSIVE HERO SECTION */}
-      <section className="relative w-full h-[calc(100svh-3.5rem)] sm:h-[calc(100svh-4rem)] min-h-[480px] flex items-center justify-center overflow-hidden border-b border-theme-border">
-        {/* Full-bleed background image covering the entire viewport */}
+      <section className="relative w-full h-[calc(100svh-3.5rem)] sm:h-[calc(100svh-4rem)] min-h-[540px] sm:min-h-[480px] flex flex-col sm:flex-row items-center justify-center overflow-hidden border-b border-theme-border bg-[#141311]">
+        {/* Background Layer */}
         <div className="absolute inset-0 z-0">
+          {/* Desktop Full-Bleed Hero Image (Unchanged) */}
           <img
             src="/asma-hero.jpg"
             alt="Asma Shala hanging an original landscape painting"
-            className="w-full h-full object-cover object-[42%_25%] sm:object-[center_35%]"
+            className="hidden sm:block w-full h-full object-cover object-[center_35%]"
             loading="eager"
             fetchPriority="high"
             decoding="async"
           />
+
+          {/* Mobile Ambient Full-Viewport Backdrop (keeps hero immersive with zero cropping distortion) */}
+          <img
+            src="/asma-hero.jpg"
+            alt=""
+            aria-hidden="true"
+            className="sm:hidden w-full h-full object-cover object-[42%_25%] scale-110 blur-md opacity-45"
+            loading="eager"
+            decoding="async"
+          />
+
           {/* Subtle dark vignette/overlay to ensure text readability while keeping Asma and the artwork visually prominent */}
-          <div className="absolute inset-0 bg-black/45 sm:bg-black/40" />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/20" />
+          <div className="absolute inset-0 bg-[#141311]/55 sm:bg-black/40" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-[#141311]/25 to-black/35 sm:from-black/80 sm:via-black/25 sm:to-black/20" />
         </div>
 
-        {/* Content placed directly over the background image */}
-        <div className="relative z-10 max-w-4xl mx-auto px-6 sm:px-12 w-full text-center flex flex-col items-center justify-center">
+        {/* Mobile Hero Artwork & Artist Frame (shows full uncropped composition clearly above text) */}
+        <div className="relative z-10 w-full sm:hidden px-3 pt-4 pb-5">
+          <div className="relative w-full aspect-[1024/688] overflow-hidden shadow-2xl border border-warm-white/15">
+            <img
+              src="/asma-hero.jpg"
+              alt="Asma Shala hanging an original landscape painting"
+              className="w-full h-full object-cover object-center"
+              loading="eager"
+              fetchPriority="high"
+              decoding="async"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/25 via-transparent to-black/10" />
+          </div>
+        </div>
+
+        {/* Content placed directly over the background image on desktop, and cleanly below photo on mobile */}
+        <div className="relative z-10 max-w-4xl mx-auto px-6 sm:px-12 pb-6 sm:pb-0 w-full text-center flex flex-col items-center justify-center">
           <motion.span
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
