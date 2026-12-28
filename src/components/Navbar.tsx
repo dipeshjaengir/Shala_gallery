@@ -40,8 +40,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           <span className="font-serif text-sm sm:text-base md:text-lg tracking-[0.25em] uppercase font-light text-[#1F1E1B]">
             SHALAGALLERY
           </span>
-          <span className="font-sans text-[8px] tracking-[0.3em] uppercase text-[#6B665E] opacity-90 -mt-0.5">
-            Asma Shala &bull; Fine Art Ireland
+          <span className="font-sans text-[8px] tracking-[0.22em] sm:tracking-[0.28em] uppercase text-[#6B665E] opacity-90 -mt-0.5">
+            Fine Art &amp; Calligraphy by Asma Shala
           </span>
         </div>
 
